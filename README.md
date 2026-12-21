@@ -1,49 +1,66 @@
-# ORM для деперсонификации электронных документов
+# ORM и REST API для деперсонификации электронных документов
 
-Лабораторная работа по предмету «Командное проектирование и разработка». Это учебный прототип слоя хранения для процесса согласования замен в DOCX. Он **не обрабатывает файлы** и не сохраняет исходные персональные данные. Для демонстрации используются только синтетические данные.
+Учебный проект по дисциплине «Командное проектирование и разработка» (Щетнев М.В., ПИ-123):
+- **ЛР №4:** ORM-модели, паттерн «Репозиторий» и миграции Alembic поверх SQLite (ветка `feature/document-anonymization-orm`, влита в `main` через PR №1).
+- **ЛР №5:** REST API и бизнес-логика поверх ЛР №4 — слои **схем (`app/schemas`)**, **сервисов (`app/services`)**, **контроллеров (`app/controllers`)** и граф зависимостей **`app/dependencies.py`**.
 
-Стек: Python 3.11+, SQLAlchemy 2.0, Alembic и SQLite.
+Проект **не обрабатывает файлы DOCX** и **не хранит персональные данные** — используются только синтетические метаданные (технический идентификатор, SHA-256, статус задания, местоположение, категория, токен замены и булево решение человека).
 
-## Запуск
+## Стек
 
-Откройте папку клонированного проекта в IDE. На Windows в CMD:
+Python 3.11+ (проверено на 3.14.2), FastAPI, Uvicorn, Pydantic v2, SQLAlchemy 2.0.44, Alembic 1.17.2, SQLite.
 
-~~~cmd
+## Архитектура слоёв (ЛР №5)
+
+Цепочка внедрения зависимостей (`app/dependencies.py`):
+
+```text
+SessionLocal → Session → Repository → Service → Controller (FastAPI APIRouter)
+```
+
+| Слой | Путь | Ответственность |
+|---|---|---|
+| Контроллеры | `app/controllers/` | HTTP-маршруты, query/path-параметры, коды ответов, передача в сервис |
+| Схемы (DTO) | `app/schemas/` | Валидация Pydantic v2 (длина строк, формат SHA-256, `from_attributes=True`) |
+| Сервисы | `app/services/` | Бизнес-правила, переходы статусов, Unit of Work (`commit`/`rollback`), доменные исключения |
+| Репозитории | `app/repositories/` | SQLAlchemy-запросы, `selectinload` для предотвращения N+1; без `commit()` |
+| Модели и БД | `app/models/`, `app/db.py`, `migrations/` | Схема ЛР №4, внешние ключи SQLite (`PRAGMA foreign_keys=ON`), миграция `0001` |
+
+## Основные бизнес-правила
+
+1. Уникальность `documents.reference` (конфликт → `409 Conflict`).
+2. Запрет удаления документа при наличии связанных заданий (`409 Conflict`).
+3. Жизненный цикл задания: `draft → in_review → completed` (допустим возврат `in_review → draft`). Прямой переход `draft → completed` и изменение завершённого задания запрещены (`409 Conflict`).
+4. Автоматический перевод задания из `draft` в `in_review` при фиксации первого решения по кандидату.
+5. Запрет завершения задания (`POST /jobs/{id}/complete`), пока есть кандидаты с `approved = null` (`409 Conflict`).
+
+## Установка и запуск
+
+На Windows (PowerShell):
+
+```powershell
 py -3 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m alembic upgrade head
+.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+После запуска:
+- Swagger UI: `http://127.0.0.1:8000/docs`
+- Health check: `http://127.0.0.1:8000/health`
+- Коллекция для Postman: `docs/postman_collection.json`
+
+## Конечные точки
+
+- `GET /health`
+- `GET /documents/?with_jobs=false`, `GET /documents/{id}?with_jobs=false`, `POST /documents/`, `PUT /documents/{id}`, `PATCH /documents/{id}`, `DELETE /documents/{id}`
+- `GET /jobs/?document_id=&with_candidates=false`, `GET /jobs/{id}?with_candidates=true`, `POST /jobs/`, `PATCH /jobs/{id}/status`, `POST /jobs/{id}/complete`, `DELETE /jobs/{id}`
+- `GET /jobs/{job_id}/candidates/`, `POST /jobs/{job_id}/candidates/`, `PATCH /candidates/{candidate_id}/decision`, `DELETE /candidates/{candidate_id}`
+
+## Проверки и тесты
+
+```powershell
+.venv\Scripts\python -m alembic check
 .venv\Scripts\python -m app.demo
 .venv\Scripts\python -m unittest discover -v
-~~~
-
-На Linux/macOS:
-
-~~~sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m alembic upgrade head
-.venv/bin/python -m app.demo
-.venv/bin/python -m unittest discover -v
-~~~
-
-По умолчанию Alembic и приложение работают с SQLite-файлом `anonymization.db`. Для проверки на отдельной БД можно задать переменную `DATABASE_URL`. Пустую БД нужно инициализировать миграцией, а не вызовом `create_all`.
-
-## Схема
-
-![ER-диаграмма: документы, задания и кандидаты, связи один ко многим](docs/er-diagram.png)
-
-| Таблица | Что хранит | Связи |
-| --- | --- | --- |
-| `documents` | Уникальный технический идентификатор документа и SHA-256 его содержимого | Один документ → много заданий |
-| `anonymization_jobs` | Задание, внешний ключ документа и статус `draft` / `in_review` / `completed` | Одно задание → много кандидатов |
-| `replacement_candidates` | Место, категория, токен замены и решение проверки (нет / принято / отклонено) | При удалении задания удаляются его кандидаты |
-
-Три отдельные модели лежат в `app/models`. SQLite проверяет внешние ключи, в том числе при создании задания.
-
-## Репозиторий и миграции
-
-`JobRepository` находится в `app/repositories/job_repository.py`. Он создаёт задания, получает задание по ID, выбирает задания одного документа по порядку ID, меняет статус и удаляет задание. Транзакцию подтверждает или откатывает вызывающий код, а не сам репозиторий. Допустимые переходы между статусами, поиск ПДн и формирование DOCX не входят в этот лабораторный прототип.
-
-Миграция `0001` создаёт три таблицы, индексы и ограничения; `downgrade` удаляет таблицы в обратном порядке зависимостей. Команда `alembic check` сверяет актуальную БД с моделями. После изменения моделей новую ревизию можно подготовить через `alembic revision --autogenerate -m "description"`; перед применением проверьте оба направления миграции.
-
-Тесты поднимают отдельную SQLite-БД миграцией и проверяют весь цикл CRUD, фильтрацию по документу, удаление зависимых кандидатов и невозможность создать задание для отсутствующего документа.
+```
