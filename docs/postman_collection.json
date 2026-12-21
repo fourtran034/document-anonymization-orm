@@ -1,0 +1,106 @@
+{
+  "info": {
+    "name": "Document Anonymization REST API (KPiR Lab 5)",
+    "_postman_id": "d0c5a11a-2026-4121-9005-a1b2c3d4e5f6",
+    "description": "Коллекция Postman для проверки REST API лабораторной работы №5 по КПиР (Щетнев М.В., ПИ-123).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "documentId", "value": "1" },
+    { "key": "jobId", "value": "1" },
+    { "key": "candidateId", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "1. Health check",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "2. POST Create document",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reference\": \"contract-2026-001\",\n  \"sha256\": \"a3f1c9b2d4e60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0\"\n}"
+        },
+        "url": "{{baseUrl}}/documents/"
+      }
+    },
+    {
+      "name": "3. POST Create job",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"document_id\": {{documentId}}\n}"
+        },
+        "url": "{{baseUrl}}/jobs/"
+      }
+    },
+    {
+      "name": "4. POST Add candidate",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"location\": \"Абзац 7\",\n  \"category\": \"имя\",\n  \"token\": \"[ЛИЦО-1]\"\n}"
+        },
+        "url": "{{baseUrl}}/jobs/{{jobId}}/candidates/"
+      }
+    },
+    {
+      "name": "5. POST Complete blocked (409)",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/jobs/{{jobId}}/complete"
+      }
+    },
+    {
+      "name": "6. PATCH Approve candidate",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"approved\": true\n}"
+        },
+        "url": "{{baseUrl}}/candidates/{{candidateId}}/decision"
+      }
+    },
+    {
+      "name": "7. POST Complete job (200)",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/jobs/{{jobId}}/complete"
+      }
+    },
+    {
+      "name": "8. GET Documents with jobs",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/documents/?with_jobs=true"
+      }
+    },
+    {
+      "name": "9. GET Job with candidates",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/jobs/{{jobId}}?with_candidates=true"
+      }
+    },
+    {
+      "name": "10. GET Missing document (404)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/documents/999"
+      }
+    }
+  ]
+}

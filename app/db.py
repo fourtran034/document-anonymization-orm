@@ -1,7 +1,8 @@
 import os
+from functools import lru_cache
 
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 
 class Base(DeclarativeBase):
@@ -13,13 +14,24 @@ def database_url() -> str:
 
 
 def make_engine(url: str | None = None):
-    engine = create_engine(url or database_url())
+    resolved_url = url or database_url()
+    kwargs = {}
+    if resolved_url.startswith('sqlite:'):
+        kwargs['connect_args'] = {'check_same_thread': False}
+    engine = create_engine(resolved_url, **kwargs)
     if engine.dialect.name == 'sqlite':
         @event.listens_for(engine, 'connect')
-        def enable_foreign_keys(dbapi_connection, _):
+        def _enable_foreign_keys(dbapi_connection, _):
             cursor = dbapi_connection.cursor()
-            try:
-                cursor.execute('PRAGMA foreign_keys = ON')
-            finally:
-                cursor.close()
+            cursor.execute('PRAGMA foreign_keys=ON')
+            cursor.close()
     return engine
+
+
+@lru_cache(maxsize=8)
+def get_session_factory(url: str) -> sessionmaker:
+    return sessionmaker(bind=make_engine(url), expire_on_commit=False)
+
+
+def SessionLocal():
+    return get_session_factory(database_url())()
